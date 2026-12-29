@@ -197,26 +197,28 @@ var powderArmed=false, powderUsed=false, powderShot=false, powderFx=null;
 /* ================= audio (iOS Safari / Android / desktop) =================
    Browsers only allow sound after a user gesture, and iOS Safari also
    needs the context resumed + a silent buffer played inside that gesture.
-   The music element is routed through a WebAudio gain node because iOS
-   ignores HTMLAudioElement.volume — this keeps the song low and the coin
-   sounds clear on every OS. */
-var AC=null, sfxMaster=null, musicGain=null, musicRouted=false;
+   The song plays through the plain <audio> element with its volume set
+   directly — do NOT route it through a WebAudio media-element source:
+   a data-URI media element routed into an AudioContext can come out
+   silent (tainted/suspended graph) even while it reports as playing,
+   which is exactly how the song went missing on phones while the coin
+   sounds (oscillators, kept on WebAudio below) stayed audible. */
+var AC=null, sfxMaster=null;
 var audioUnlocked=false, musicEverStarted=false, musicDucked=false;
-var MUSIC_VOL=0.09, MUSIC_DUCK_VOL=0.03;
+var MUSIC_VOL=0.35, MUSIC_DUCK_VOL=0.12;
 function applyMusicLevel(){
   var m=$("bgMusic"); if(!m)return;
-  var lvl=musicDucked?MUSIC_DUCK_VOL:MUSIC_VOL;
-  if(musicGain&&AC){ try{ musicGain.gain.setTargetAtTime(lvl,AC.currentTime,0.08); }catch(e){ musicGain.gain.value=lvl; }
-    try{ m.volume=1; }catch(e){} }
-  else{ try{ m.volume=lvl; }catch(e){} }
+  try{ m.muted=false; }catch(e){}
+  try{ m.volume=musicDucked?MUSIC_DUCK_VOL:MUSIC_VOL; }catch(e){}
 }
 function ensureMusic(){
   var m=$("bgMusic"); if(!m||!musicOn||document.hidden)return;
+  m.loop=true;
   applyMusicLevel();
   if(m.paused){ var pr=null;
     try{ pr=m.play(); }catch(e){}
-    if(pr&&pr.then)pr.then(function(){ musicEverStarted=true; },
-      function(){ /* blocked: retried on the next tap */ });
+    if(pr&&pr.then)pr.then(function(){ musicEverStarted=true; applyMusicLevel(); },
+      function(){ musicEverStarted=false; /* blocked: retried on the next tap */ });
     else musicEverStarted=true;
   }else musicEverStarted=true;
 }
@@ -238,14 +240,6 @@ function unlockAudio(){
           var rp=AC.resume(); if(rp&&rp.catch)rp.catch(function(){});
         }
       };
-      /* route the song through a gain node (iOS ignores element.volume) */
-      var m=$("bgMusic");
-      if(m&&AC.createMediaElementSource){ try{
-        var src=AC.createMediaElementSource(m);
-        musicGain=AC.createGain(); musicGain.gain.value=MUSIC_VOL;
-        src.connect(musicGain); musicGain.connect(AC.destination);
-        musicRouted=true;
-      }catch(e){ musicGain=null; } }
     }catch(e){ AC=null; } }
   }
   if(AC){
@@ -267,7 +261,7 @@ function unlockAudio(){
 function audio(){ return unlockAudio(); }
 /* first tap anywhere (start button, menu, board) unlocks sound + song;
    later taps re-resume after interruptions (calls, lock screen, app switch) */
-["pointerdown","touchend","keydown"].forEach(function(ev){
+["pointerdown","touchend","click","keydown"].forEach(function(ev){
   document.addEventListener(ev,function(){ unlockAudio(); },{passive:true});
 });
 document.addEventListener("visibilitychange",function(){
